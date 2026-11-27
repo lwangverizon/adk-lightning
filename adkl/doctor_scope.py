@@ -91,6 +91,10 @@ def native_scope(agent):
             "configuration": binding.get("configuration"),
             "skills": sorted(skill["name"] for skill in binding["skills"]),
             "tools": sorted(tool["name"] for tool in binding["tools"]),
+            # Only when declared, so scopes without served variants are unchanged.
+            **({"servedVariants": sorted(f"{variant['skill']}/{variant['variant']}"
+                                         for variant in binding["servedVariants"])}
+               if binding.get("servedVariants") else {}),
         } for binding in agent.get("adkl", [])],
         "children": [native_scope(child) for child in agent.get("children", [])],
     }

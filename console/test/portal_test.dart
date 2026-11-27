@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:adkl_console/portal_main.dart';
-import 'package:adkl_console/rail.dart';
+import 'package:adkl_console/capability_library.dart';
 import 'package:adkl_console/section_editor.dart';
 import 'package:adkl_console/tool_detail.dart';
 import 'package:adkl_console/theme.dart';
@@ -48,6 +48,20 @@ Map<String, dynamic> snapshot(String id, {List<dynamic>? findings}) => {
   },
   'inventory': {
     'limitations': [],
+    'capabilities': [
+      {'id': 'skill', 'name': '$id-skill', 'kind': 'skill', 'owner': 'fixture'},
+      {'id': 'tool', 'name': 'lookup', 'kind': 'tool', 'owner': 'fixture'},
+      {
+        'id': 'workflow',
+        'name': 'discovery',
+        'kind': 'workflow',
+        'owner': id,
+        'ownerSkill': 'device-help',
+        'exposure':
+            'Host-selected per session; not every alternative is exposed',
+      },
+      {'id': 'task', 'name': 'slow-review', 'kind': 'background', 'owner': id},
+    ],
     'skills': [
       {
         'name': '$id-skill',
@@ -351,10 +365,13 @@ void main() {
         expect(find.textContaining('Edit '), findsNothing);
         expect(find.text(readOnlyNotice), findsOneWidget);
         await library(t, width);
-        expect(find.byType(NavRail), findsOneWidget);
-        await t.tap(find.text('Tools').first);
-        await t.pumpAndSettle();
-        await t.tap(find.text('lookup').first);
+        expect(find.byType(CapabilityLibrary), findsOneWidget);
+        final toolItem = find.descendant(
+          of: find.byType(CapabilityLibrary),
+          matching: find.text('lookup'),
+        );
+        await t.ensureVisible(toolItem);
+        await t.tap(toolItem);
         await t.pumpAndSettle();
         expect(find.byType(ToolDetail), findsOneWidget);
         // ADK 2.x declarations publish parameters_json_schema.
@@ -362,13 +379,21 @@ void main() {
         expect(find.text('integer | null'), findsOneWidget);
         expect(find.text('Takes no parameters.'), findsNothing);
         await library(t, width);
-        await t.tap(find.text('Workflows').first);
-        await t.pumpAndSettle();
-        await t.tap(find.text('discovery').first);
+        final workflowItem = find.descendant(
+          of: find.byType(CapabilityLibrary),
+          matching: find.text('discovery'),
+        );
+        await t.ensureVisible(workflowItem);
+        await t.tap(workflowItem);
         await t.pumpAndSettle();
         expect(find.byType(WorkflowGraphView), findsOneWidget);
         expect(find.text('Declared graph · 2 nodes · 2 edges'), findsOneWidget);
         expect(find.text('retry'), findsOneWidget);
+        expect(
+          find.textContaining('not every alternative is exposed'),
+          findsWidgets,
+        );
+        expect(find.text('Exposure: declared'), findsNothing);
         await switchAgent(t, 'Agent B');
         expect(find.text('b-skill'), findsWidgets);
         expect(find.text('a-skill'), findsNothing);
@@ -446,7 +471,7 @@ void main() {
           bar.destinations
               .map((d) => (d as NavigationDestination).label)
               .toList(),
-          ['Skills', 'Findings'],
+          ['Capabilities', 'Findings'],
         );
         await t.tap(find.text('Findings').last);
         await t.pumpAndSettle();
@@ -516,7 +541,7 @@ void main() {
     );
     expect(find.textContaining('Edits pending'), findsNothing);
     expect(
-      find.text('Published declarations · not live execution'),
+      find.text('Parent selection surface · Published configuration'),
       findsOneWidget,
     );
     api.close();
@@ -545,7 +570,7 @@ void main() {
       expect(find.text('b-skill'), findsNothing);
     },
   );
-  testWidgets('rail query and selections survive tabs, as in the editor', (
+  testWidgets('unified search spans kinds and preserves detail selection', (
     t,
   ) async {
     t.view.physicalSize = const Size(1440, 1000);
@@ -562,26 +587,21 @@ void main() {
     );
     await t.pumpAndSettle();
     final search = find.descendant(
-      of: find.byType(NavRail),
+      of: find.byType(CapabilityLibrary),
       matching: find.byType(TextField),
     );
-    Future<void> tab(String name) async {
-      await t.tap(
-        find.descendant(of: find.byType(NavRail), matching: find.text(name)),
-      );
-      await t.pumpAndSettle();
-    }
-
-    // The displayed query is the applied query on every tab.
     await t.enterText(search, 'disc');
     await t.pumpAndSettle();
-    expect(find.text('No matching skills'), findsOneWidget);
-    await tab('Workflows');
     expect(find.text('disc'), findsOneWidget);
     expect(find.text('discovery'), findsOneWidget);
-    await tab('Tools');
-    expect(find.text('No matching tools'), findsOneWidget);
-    // No tool selected yet: the skill stays in the pane, one click from back.
+    expect(
+      find.descendant(
+        of: find.byType(CapabilityLibrary),
+        matching: find.text('lookup'),
+      ),
+      findsNothing,
+    );
+    // Filtering does not replace the selected detail.
     expect(find.byType(SectionEditor), findsOneWidget);
     expect(find.byType(ToolDetail), findsNothing);
     await t.enterText(search, '');
@@ -589,19 +609,98 @@ void main() {
     await t.tap(find.text('lookup').first);
     await t.pumpAndSettle();
     expect(find.byType(ToolDetail), findsOneWidget);
-    await tab('Skills');
-    expect(find.byType(SectionEditor), findsOneWidget);
-    expect(find.byType(ToolDetail), findsNothing);
-    await tab('Workflows');
-    expect(find.text('Select a workflow'), findsOneWidget);
     await t.tap(find.text('discovery').first);
     await t.pumpAndSettle();
     expect(find.byType(WorkflowGraphView), findsOneWidget);
-    await tab('Tools');
-    // Opening a workflow clears the tool, as in the editor; the skill remains.
-    expect(find.byType(SectionEditor), findsOneWidget);
-    await tab('Workflows');
-    expect(find.byType(WorkflowGraphView), findsOneWidget);
+    await t.tap(find.text('slow-review').first);
+    await t.pumpAndSettle();
+    expect(find.text('Parent: a'), findsOneWidget);
+    expect(find.text('Long-running task'), findsWidgets);
+    expect(find.byType(ToolDetail), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+  testWidgets('a served variant row shows the body served in its place', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1440, 1000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final bundle = snapshot('a');
+    final inventory = bundle['inventory'] as Map<String, dynamic>;
+    final skill = (inventory['skills'] as List).first as Map<String, dynamic>;
+    skill['servedVariants'] = [
+      {
+        'variant': 'express',
+        'label': 'Express body · 50% configured',
+        'tools': ['lookup', 'publish_answer'],
+        'instructions': 'Serve the express body. ' * 40,
+        'doc': null,
+      },
+    ];
+    (inventory['tools'] as List).add({
+      'name': 'publish_answer',
+      'owner': 'fixture',
+      'description': 'Publish the composed answer',
+    });
+    final rows = <Map<String, dynamic>>[
+      for (final row in inventory['capabilities'] as List)
+        Map<String, dynamic>.from(row as Map),
+    ];
+    inventory['capabilities'] = rows;
+    rows.insert(1, {
+      ...rows.first,
+      'id': 'skill:express',
+      'variant': 'Express body · 50% configured',
+      'servedVariant': 'express',
+      'exposure': 'served_variant',
+      'directlySelectable': false,
+      'operation': 'load_skill',
+    });
+    rows.add({
+      ...rows.first,
+      'id': 'skill:unpublished',
+      'variant': 'Body not published',
+      'servedVariant': 'missing',
+      'exposure': 'served_variant',
+      'directlySelectable': false,
+    });
+    final api = FixtureApi();
+    api.slow.complete(bundle);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: AdklTheme.light(),
+        home: PortalShell(api: api),
+      ),
+    );
+    await t.pumpAndSettle();
+    Finder row(String text) => find
+        .descendant(
+          of: find.byType(CapabilityLibrary),
+          matching: find.text(text),
+        )
+        .first;
+    await t.tap(row('Express body · 50% configured'));
+    await t.pumpAndSettle();
+    expect(
+      find.textContaining('served per request in place of the registered'),
+      findsOneWidget,
+    );
+    expect(find.text('publish_answer'), findsOneWidget);
+    expect(find.text('~240 tok/turn'), findsOneWidget);
+    // The registered row keeps the registered body and tools.
+    await t.tap(row('a-skill'));
+    await t.pumpAndSettle();
+    expect(find.text('publish_answer'), findsNothing);
+    expect(find.text('~10 tok/turn'), findsOneWidget);
+    // Without a published body the row is not shown as the registered skill.
+    await t.tap(row('Body not published'));
+    await t.pumpAndSettle();
+    expect(find.byType(SectionEditor), findsNothing);
+    expect(
+      find.textContaining('Exposure: served per request in place'),
+      findsOneWidget,
+    );
     expect(t.takeException(), isNull);
   });
   test(

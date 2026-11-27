@@ -2,15 +2,18 @@
 
 The static portal is a separate Flutter entry point (`portal_main.dart`) and
 container build context, not a multi-user mode for `adkl.server`. It displays an
-agent dropdown, saved skill/tool declarations, shared Doctor findings, source
-identity and check coverage. Its shell follows the editor console's layout:
-top bar, library rail, read-only skill editor (token estimate, outlined fields,
-tool rows, Sections/Raw), the Checks panel with category cards, and the same
-width budgets with drawer and bottom navigation when narrow. It reuses the
-console's navigation, tool inspector, section view and workflow diagrams. As in
-the editor, the rail query and the skill/tool/workflow selections persist across
-tabs, and a selected skill stays in view on Tools until a tool is chosen. Chat,
-project jobs, saving, tool binding and Doctor runs are absent; the local editor
+agent dropdown, a unified **Capabilities** library, shared Doctor findings,
+source identity and check coverage. The library represents the published parent
+selection surface, with explicit Skill, Workflow, Long-running task, Specialist
+and Direct tool badges. Search spans kinds, names, descriptions and variant labels;
+a type filter narrows the list without changing the selected detail. Material 3
+list selection, search, type selection and responsive drawer navigation share
+the console theme. Skill sections, owner-scoped tool dependencies, tool schemas
+and workflow graphs remain available in the detail pane. Published A/B alternatives
+remain distinct rows with variant labels; the portal does not infer traffic weights
+or claim every session sees both. Older snapshots without capability exposure
+show an explicit unavailable state rather than relabeling internal tools.
+Chat, project jobs, saving, tool binding and Doctor runs are absent; the local editor
 retains its editing behavior. Tool parameters are read from ADK 2.x
 `parameters_json_schema`, falling back to `parameters`. It does not run Python, import host code, resolve
 factories, poll agents, expose chat or save files. No production-agent changes
@@ -180,6 +183,12 @@ Bundle v1 contains `agent`, `identity`, `exportedAt`, `report` (the shared Docto
 contract), `inventory` (scope, agents, skills, tools, inclusion flags and limits),
 and disabled execution capabilities. With `--include-instructions`, skill entries
 include both `instructions` and their parsed `doc`; otherwise both are null.
+A skill with declared served variants lists them under its one entry as
+`servedVariants` (`variant`, `label`, `tools`, `instructions`, `doc`, disclosed
+under the same rule). Each also gets a capability row with `servedVariant`,
+`exposure: served_variant` and `directlySelectable: false`; selecting it shows the
+served instructions, tools and token estimate. Labels are host-configured
+selection, not observed traffic.
 Optional `inventory.workflows` contains native capability declarations and
 `workflowGraphs` from the shared inspection snapshot, including agent/binding
 owners, nodes and routed edges. Older snapshots without topology remain readable

@@ -27,6 +27,7 @@ Read documentation and source from the same commit as the installed SDK. During 
 ## Presentation
 
 - [Presentation contracts](docs/presentation-contracts.md): opt-in roles, eligibility and host injection.
+- [Capability answer lifecycle](docs/capability-answers.md): presentation implementation selection, answer ownership and staged text recovery; host-owned composition and rendering.
 - [Answer presentation](docs/answer-presentation.md): opt-in extractive text/procedure selection; host-owned evidence and delivery, no added model call.
 - [Answer Explorer](docs/answer-explorer.md): complete reply plus inline tap-to-ask topics; host-owned transport and authorization.
 - [A2UI support](docs/a2ui-support.md): v0.9 and v1.0-candidate primitive rendering and explicit interaction/protocol limits.

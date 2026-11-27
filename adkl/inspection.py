@@ -1,7 +1,30 @@
 """Read native ADKL declarations without running domain tools or prompt callables."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+import re
+from typing import Any
+
 from adkl import capabilities, features
+
+_VARIANT_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}\Z")
+_TOOL_LIMIT = 8
+
+
+@dataclass(frozen=True)
+class ServedVariant:
+    """A body a host serves in place of one registered skill's body.
+
+    The registered name, description and activation stay the selection surface;
+    after selection the host substitutes these instructions and declared tools
+    (for example per presentation, rollout arm or channel). ``variant`` is a short
+    stable ID; ``label`` states the host's configured selection, not traffic.
+    """
+
+    skill: str
+    variant: str
+    body: Any
+    label: str = ""
 
 
 def bindings(agent):
@@ -50,10 +73,55 @@ def attach(agent, *, skills, tools=(), workflows=()):
     return agent
 
 
+def declare_served_variants(binding, variants):
+    """Record host-served alternative skill bodies for inspection; return ``binding``.
+
+    Trusted host metadata, like :func:`attach`: ADKL does not select or serve these
+    bodies, and it does not verify the host's selection logic or traffic. Doctor
+    audits each served configuration and the static portal publishes each body as
+    a non-selectable variant of its skill. Each ``ServedVariant`` names a skill this
+    binding registers and supplies a same-named ADK ``Skill``. Repeated declaration
+    is refused; create a fresh factory result to refresh it.
+    """
+    from adkl.bindings import RuntimeBindings
+    if not isinstance(binding, RuntimeBindings):
+        raise TypeError("Served variants attach to an ADKL binding")
+    if getattr(binding, "_inspection_served_variants", ()):
+        raise ValueError("Binding already has served variants")
+    declared, seen = [], set()
+    for variant in variants:
+        if not isinstance(variant, ServedVariant):
+            raise TypeError("Declare served variants with ServedVariant")
+        if variant.skill not in binding._skills:
+            raise ValueError(f"Served variant names an unregistered skill: {variant.skill}")
+        if not isinstance(variant.variant, str) or not _VARIANT_ID.fullmatch(variant.variant):
+            raise ValueError("Served variant IDs are lowercase slugs of at most 64 characters")
+        if (variant.skill, variant.variant) in seen:
+            raise ValueError(f"Duplicate served variant: {variant.skill}/{variant.variant}")
+        if getattr(variant.body, "name", None) != variant.skill:
+            raise ValueError("A served variant body must keep its skill's name")
+        if not isinstance(variant.label, str) or len(variant.label) > 500:
+            raise ValueError("Served variant labels are strings of at most 500 characters")
+        seen.add((variant.skill, variant.variant))
+        declared.append(variant)
+    binding._inspection_served_variants = tuple(declared)
+    return binding
+
+
+def _served_variants(runtime):
+    return [{"skill": variant.skill, "variant": variant.variant, "label": variant.label,
+             "instructions": variant.body.instructions,
+             "metadata": {key: variant.body.frontmatter.metadata[key]
+                          for key in ("adk_exclude_from_matching", "adkl_presentation")
+                          if key in variant.body.frontmatter.metadata},
+             "tools": list(variant.body.frontmatter.metadata.get("adk_additional_tools", []))}
+            for variant in getattr(runtime, "_inspection_served_variants", ())]
+
+
 def snapshot(runtime):
     from adkl.capability_bindings import CapabilityBindings
     resolved = features.resolve(runtime.doc.get("features"))
-    return {
+    result = {
         **(runtime._capability_snapshot() if isinstance(runtime, CapabilityBindings) else {
             "capabilities": [{"name": workflow.name, "description": workflow.description,
                               "kind": "workflow", "operation": None}
@@ -112,6 +180,11 @@ def snapshot(runtime):
                              ("dynamic" if spec.resolve_role else None)}
                     for spec in runtime._widget_specs],
     }
+    # Present only when declared, so existing snapshots and scopes are unchanged.
+    served = _served_variants(runtime)
+    if served:
+        result["servedVariants"] = served
+    return result
 
 
 def declaration(tool):
@@ -121,28 +194,15 @@ def declaration(tool):
 
 
 def audit_snapshot(snapshot, instruction):
-    """Reuse static content rules on declared native content; never resolve a callable."""
-    import tempfile
-    from pathlib import Path
-    import yaml
-    from adkl import skill_lint
-    with tempfile.TemporaryDirectory(prefix="adkl-native-audit-") as directory:
-        root = Path(directory)
-        for index, skill in enumerate(snapshot["skills"]):
-            # Directory names are local indices; native names are untrusted paths.
-            target = root / str(index)
-            target.mkdir()
-            frontmatter = {"name": skill["name"], "description": skill["description"],
-                           "metadata": {**(skill.get("metadata") or {}),
-                                        "adk_additional_tools": skill["tools"]}}
-            (target / "SKILL.md").write_text("---\n" + yaml.safe_dump(frontmatter)
-                                           + "---\n" + skill["instructions"], encoding="utf-8")
-        catalog = {"tools": snapshot["tools"]}
-        core = [tool["name"] for tool in snapshot["tools"]
-                if tool["scope"] in {"core", "presentation"}]
-        raw, _, _, _ = skill_lint.lint(root, None, None, catalog,
-            instruction if isinstance(instruction, str) else "", core,
-            logical_names={str(index): skill["name"] for index, skill in enumerate(snapshot["skills"])})
+    """Reuse static content rules on declared native content; never resolve a callable.
+
+    Declared served variants are audited as served configurations: the registered
+    skills with one body replaced. Findings only a variant causes are attributed
+    to it; a tool counts as unreferenced only when no configuration uses it.
+    """
+    raw = _lint(snapshot["skills"], snapshot["tools"], instruction)
+    if snapshot.get("servedVariants"):
+        raw = _served_configurations(snapshot, instruction, raw)
     adoption_findings = [{"severity": "WARN", "rule": "WIDGET_ADOPTION_LOSS", "skill": widget["key"],
                          "message": message}
                         for widget in snapshot.get("widgets", [])
@@ -153,3 +213,67 @@ def audit_snapshot(snapshot, instruction):
             "passed": not any(severity == "ERROR" for severity, *_ in raw),
             "findings": [{"severity": severity, "rule": rule, "skill": skill, "message": message}
                          for severity, rule, skill, message in raw] + adoption_findings}
+
+
+def _served_configurations(snapshot, instruction, base):
+    """Add what each served variant changes to the registered configuration's findings."""
+    registered = {skill["name"]: skill for skill in snapshot["skills"]}
+    unused = {subject for _severity, rule, subject, _message in base
+              if rule == "TOOL_NOT_IN_ANY_SKILL"}
+    seen, added = set(base), []
+    for variant in snapshot["servedVariants"]:
+        name = variant["skill"]
+        original = registered.get(name)
+        if original is None:
+            continue
+        served = {**original, "instructions": variant["instructions"],
+                  "tools": list(variant["tools"]), "metadata": variant.get("metadata") or {}}
+        raw = _lint([served if skill["name"] == name else skill for skill in snapshot["skills"]],
+                    snapshot["tools"], instruction)
+        unused &= {subject for _severity, rule, subject, _message in raw
+                   if rule == "TOOL_NOT_IN_ANY_SKILL"}
+        prefix = f"Served variant {variant['variant']} of {name}: "
+        for severity, rule, subject, message in raw:
+            # Other skills' findings can shift with the swapped body (for example
+            # reference medians); keep only those naming this skill.
+            if (rule == "TOOL_NOT_IN_ANY_SKILL" or (severity, rule, subject, message) in seen
+                    or (subject != name and name not in message)):
+                continue
+            finding = (severity, rule, subject, prefix + message)
+            if finding not in seen:
+                seen.add(finding)
+                added.append(finding)
+        omitted = [tool for tool in original["tools"] if tool not in variant["tools"]]
+        if omitted:
+            more = len(omitted) - _TOOL_LIMIT
+            added.append(("INFO", "SKILL_VARIANT_TOOLS_DIFFER", name, prefix + (
+                f"omits registered tools {', '.join(omitted[:_TOOL_LIMIT])}"
+                + (f" and {more} more" if more > 0 else "")
+                + ". A fix to those tools' flow may not reach this served copy; confirm "
+                "the difference is intentional.")))
+    return [finding for finding in base
+            if finding[1] != "TOOL_NOT_IN_ANY_SKILL" or finding[2] in unused] + added
+
+
+def _lint(skills, tools, instruction):
+    import tempfile
+    from pathlib import Path
+    import yaml
+    from adkl import skill_lint
+    with tempfile.TemporaryDirectory(prefix="adkl-native-audit-") as directory:
+        root = Path(directory)
+        for index, skill in enumerate(skills):
+            # Directory names are local indices; native names are untrusted paths.
+            target = root / str(index)
+            target.mkdir()
+            frontmatter = {"name": skill["name"], "description": skill["description"],
+                           "metadata": {**(skill.get("metadata") or {}),
+                                        "adk_additional_tools": skill["tools"]}}
+            (target / "SKILL.md").write_text("---\n" + yaml.safe_dump(frontmatter)
+                                           + "---\n" + skill["instructions"], encoding="utf-8")
+        catalog = {"tools": tools}
+        core = [tool["name"] for tool in tools if tool["scope"] in {"core", "presentation"}]
+        raw, _, _, _ = skill_lint.lint(root, None, None, catalog,
+            instruction if isinstance(instruction, str) else "", core,
+            logical_names={str(index): skill["name"] for index, skill in enumerate(skills)})
+    return raw

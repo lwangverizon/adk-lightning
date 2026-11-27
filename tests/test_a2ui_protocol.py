@@ -33,6 +33,25 @@ class TestSurfaces(unittest.TestCase):
                 message(version, "updateDataModel", path="/x", value=None)])
             self.assertEqual(surface["dataModel"], {"x": None} if version == "v0.9" else {})
 
+    def test_spec_wire_versions_reduce_to_their_family(self):
+        # A2UI v1.0 messages carry "1.0"; v0.9.1 messages may say v0.9 or v0.9.1.
+        surface, = reduce_operations([
+            message("1.0", "createSurface", dataModel={"x": 1},
+                    components=[{"id": "root", "component": "Text", "text": "hi"}]),
+            message("1.0", "updateDataModel", path="/x", value=None)])
+        self.assertEqual((surface["version"], surface["dataModel"]), ("v1.0", {}))
+        surface, = reduce_operations([
+            message("v0.9.1", "createSurface", catalogId="test"),
+            message("v0.9", "updateComponents", components=[
+                {"id": "root", "component": "Text", "text": "hi"}])])
+        self.assertEqual(surface["version"], "v0.9")
+        # The SDK's earlier "v1.0" spelling is read as the same family.
+        surface, = reduce_operations([
+            message("v1.0", "createSurface", components=[
+                {"id": "root", "component": "Text", "text": "hi"}]),
+            message("1.0", "updateDataModel", value={"y": 2})])
+        self.assertEqual((surface["version"], surface["dataModel"]), ("v1.0", {"y": 2}))
+
     def test_10_inline_surface_and_json_pointer_array(self):
         surface, = reduce_operations([
             message("v1.0", "createSurface", dataModel={"a/b": [{"~x": "before"}]},
@@ -66,6 +85,10 @@ class TestSurfaces(unittest.TestCase):
         cases = [
             [{"version": []}],
             [message("v2.0", "createSurface")],
+            [message("0.9", "createSurface", catalogId="test")],
+            [message("v0.8", "createSurface", catalogId="test")],
+            [message("v0.9.1", "createSurface", catalogId="test"),
+             message("1.0", "deleteSurface")],
             [message("v0.9", "createSurface")],
             [message("v0.9", "createSurface", catalogId="test", dataModel={})],
             [message("v1.0", "updateComponents", components=[])],

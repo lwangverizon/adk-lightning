@@ -70,6 +70,7 @@ from SDK synthetic tests and remaining production evaluations.
 | Host need | Public entry point | Contract and executable evidence |
 | --- | --- | --- |
 | Inspect native declarations without changing execution | `adkl.inspection.attach` | [Native attachment](runtime-bindings.md#preserve-a-host-owned-skill-lifecycle) |
+| Inspect skill bodies the host serves in place of registered ones | `adkl.inspection.declare_served_variants` | [Native attachment](runtime-bindings.md#preserve-a-host-owned-skill-lifecycle), [native tests](../tests/runtime/test_native_attachment.py) |
 | Adopt presentation/callbacks while retaining the exact host skill toolset | `RuntimeBindings(native_toolset=...)` | [Native ownership](runtime-bindings.md#preserve-a-host-owned-skill-lifecycle), [native tests](../tests/runtime/test_native_attachment.py) |
 | Add history processing or result projection/trim while retaining existing skill orchestration | `adkl.adapters.build_callback_adapter` | [Adoption](adoption.md), [example](../examples/sdk_smoke.py), [native tests](../tests/runtime/test_callback_adoption.py) |
 | Adopt shared selection, active context and staged lifecycle in an existing native constructor | `adkl.bindings.RuntimeBindings` then `merge_into(host_kwargs)`; `agent_kwargs()` for explicit assembly | [Bindings contract](runtime-bindings.md), [example](../examples/native_binding_smoke.py), [native tests](../tests/runtime/test_bindings.py) |
@@ -245,11 +246,17 @@ For static inspection publications, see [the portal contract](static-portal.md).
 `adkl.inspection.workflow_graph(workflow)` projects native topology without node
 execution. Hosts with their own runtime can explicitly attach declarations using
 `adkl.inspection.attach(agent, skills=[...], workflows=[workflow])`; this installs
-no execution callbacks. CapabilityBindings workflows are discovered by the shared
-snapshot automatically. Private closure and activation-toolset discovery are not
+no execution callbacks. Declare host-served alternative skill bodies with
+`adkl.inspection.declare_served_variants(binding, variants)` so Doctor and the
+portal see the copies customers receive. CapabilityBindings workflows are
+discovered by the shared snapshot automatically. Private closure and activation-toolset discovery are not
 public export APIs; explicitly declare those graphs when appropriate.
 
 ## Optional presentation and diagnostic additions
+
+- [Capability answer lifecycle](capability-answers.md) provides shared presentation
+  selection, invocation-bound answer ownership and once-only staged text recovery.
+  Hosts retain business composition and renderer adapters.
 
 Adopt only what the host needs; these do not replace constructor integration:
 

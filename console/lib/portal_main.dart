@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'api.dart';
 import 'diagnostics.dart';
-import 'rail.dart';
+import 'capability_library.dart';
+import 'rail.dart' show iconForClass;
 import 'section_editor.dart';
 import 'theme.dart';
 import 'tool_detail.dart';
@@ -79,7 +80,8 @@ class _PortalShellState extends State<PortalShell> {
   late final api = widget.api ?? PortalApi();
   final scaffold = GlobalKey<ScaffoldState>();
   List<Map<String, dynamic>> agents = [];
-  Map<String, dynamic>? bundle, skillRow, toolRow, workflowRow;
+  Map<String, dynamic>? bundle, skillRow, toolRow, workflowRow, capabilityRow;
+  String? capabilityKind;
   String? selected, error, servedBuild;
   bool recovered = false;
   bool loading = true, raw = false, attention = false;
@@ -95,7 +97,7 @@ class _PortalShellState extends State<PortalShell> {
   /// the skill stays selected underneath, so going back is one click.
   int get view => tab == 1 && toolRow == null ? 0 : tab;
   Map<String, dynamic>? get selectedRow =>
-      [skillRow, toolRow, workflowRow][view];
+      [skillRow, toolRow, workflowRow, capabilityRow][view];
 
   Map<String, dynamic> get inventory => bundle!['inventory'];
   Map<String, dynamic> get report => bundle!['report'];
@@ -183,7 +185,8 @@ class _PortalShellState extends State<PortalShell> {
     setState(() {
       loading = true;
       bundle = null;
-      skillRow = toolRow = workflowRow = null;
+      skillRow = toolRow = workflowRow = capabilityRow = null;
+      capabilityKind = null;
       error = null;
       agents = [];
       selected = null;
@@ -249,9 +252,10 @@ class _PortalShellState extends State<PortalShell> {
     setState(() {
       selected = id;
       bundle = null;
-      skillRow = toolRow = workflowRow = null;
+      skillRow = toolRow = workflowRow = capabilityRow = null;
+      capabilityKind = null;
       error = null;
-      tab = 0;
+      tab = 3;
       query = '';
       raw = false;
       attention = false;
@@ -273,6 +277,7 @@ class _PortalShellState extends State<PortalShell> {
           value['identity'] is! Map) {
         throw const FormatException('Invalid snapshot');
       }
+      CapabilityLibrary.validateInventory(value['inventory']);
       for (final row in value['inventory']['workflows'] as List? ?? []) {
         NativeWorkflow.fromJson(row);
       }
@@ -280,14 +285,8 @@ class _PortalShellState extends State<PortalShell> {
         setState(() {
           bundle = value;
           loading = false;
-          // Same opening selection as the editor: first skill, else workflow.
-          final rows = collection('skills');
-          final flows = collection('workflows');
-          skillRow = rows.isEmpty ? null : rows.first;
-          workflowRow = skillRow == null && flows.isNotEmpty
-              ? flows.first
-              : null;
-          if (workflowRow != null) tab = 2;
+          final rows = collection('capabilities');
+          if (rows.isNotEmpty) _selectCapability(rows.first);
           raw = _structured(skillRow) == null;
         });
       }
@@ -320,6 +319,7 @@ class _PortalShellState extends State<PortalShell> {
 
   void open(int kind, Map<String, dynamic> row) {
     setState(() {
+      capabilityRow = null;
       tab = kind;
       if (kind == 0) {
         skillRow = row;
@@ -370,31 +370,88 @@ class _PortalShellState extends State<PortalShell> {
     );
   }
 
-  Widget library() => NavRail(
-    skills: skills,
-    tools: collection('tools').map(tool).toList(),
-    workflows: workflows,
-    tab: tab,
-    // As in the editor: the query and every selection survive tab switches.
-    onTab: (value) => setState(() => tab = value),
-    selectedSkill: skillRow?['name'],
-    selectedTool: toolRow?['name'],
-    selectedWorkflow: workflowRow == null
+  void _selectCapability(Map<String, dynamic> row) {
+    capabilityRow = row;
+    skillRow = toolRow = workflowRow = null;
+    tab = 3;
+    final kind = row['kind'];
+    final key = kind == 'skill'
+        ? 'skills'
+        : kind == 'workflow'
+        ? 'workflows'
+        : (kind == 'tool' || kind == 'direct_tool')
+        ? 'tools'
+        : null;
+    if (key != null) {
+      final matches = collection(key)
+          .where(
+            (item) =>
+                item['name'] == (row['workflowName'] ?? row['name']) &&
+                (item['owner'] ?? item['agent']) == row['owner'],
+          )
+          .toList();
+      final match = matches.length != 1
+          ? null
+          : key == 'skills'
+          ? served(matches.single, row['servedVariant'])
+          : matches.single;
+      if (match != null) {
+        tab = key == 'skills'
+            ? 0
+            : key == 'tools'
+            ? 1
+            : 2;
+        if (tab == 0) skillRow = match;
+        if (tab == 1) toolRow = match;
+        if (tab == 2) workflowRow = match;
+      }
+    }
+    raw = _structured(skillRow) == null;
+    supportVisible = false;
+  }
+
+  /// The body a served-variant row stands for: the host serves these
+  /// instructions and tools in place of the registered skill's after selection.
+  /// Without that published body the row stays a capability detail.
+  static Map<String, dynamic>? served(
+    Map<String, dynamic> skill,
+    Object? variant,
+  ) {
+    if (variant == null) return skill;
+    for (final body in skill['servedVariants'] as List? ?? []) {
+      if (body is Map && body['variant'] == variant) {
+        return {
+          ...skill,
+          'instructions': body['instructions'],
+          'doc': body['doc'],
+          'tools': body['tools'] ?? const [],
+          'servedVariant': variant,
+        };
+      }
+    }
+    return null;
+  }
+
+  static String exposure(Map<String, dynamic> row) =>
+      row['exposure'] == 'served_variant'
+      ? 'served per request in place of the registered body; not separately selectable'
+      : '${row['exposure']}';
+
+  Widget library() => CapabilityLibrary(
+    key: ValueKey(selected),
+    rows: collection('capabilities'),
+    available: inventory['capabilities'] is List,
+    selectedId: capabilityRow == null
         ? null
-        : '${workflowRow!['agent']}:${workflowRow!['name']}',
-    onSkill: (name) => openNamed(0, name),
-    onTool: (name) => openNamed(1, name),
-    onWorkflow: (name) => openNamed(2, name),
+        : CapabilityLibrary.identity(capabilityRow!),
+    onSelect: (row) {
+      setState(() => _selectCapability(row));
+      scaffold.currentState?.closeDrawer();
+    },
     query: query,
     onQuery: (value) => setState(() => query = value),
-    env: null,
-    findings: findings,
-    authoritativeFindings: true,
-    // "Edits pending" is editor wording; export freshness is shown in Checks.
-    findingsStale: false,
-    scopeLabel: 'Published declarations · not live execution',
-    needsAttention: attention,
-    onNeedsAttention: (value) => setState(() => attention = value),
+    kind: capabilityKind,
+    onKind: (value) => setState(() => capabilityKind = value),
   );
 
   // -------------------------------------------------------------------- build
@@ -444,7 +501,7 @@ class _PortalShellState extends State<PortalShell> {
                   destinations: const [
                     NavigationDestination(
                       icon: Icon(Icons.edit_note),
-                      label: 'Skills',
+                      label: 'Capabilities',
                     ),
                     NavigationDestination(
                       icon: Icon(Icons.fact_check_outlined),
@@ -543,7 +600,7 @@ class _PortalShellState extends State<PortalShell> {
             const SizedBox(width: 8),
             Expanded(child: _agentPicker(cs)),
             if (wide) ...[
-              _topTab(cs, Icons.edit_note, 'Skills'),
+              _topTab(cs, Icons.hub_outlined, 'Capabilities'),
               IconButton(
                 tooltip: supportOpen
                     ? 'Hide supporting panel'
@@ -807,7 +864,7 @@ class _PortalShellState extends State<PortalShell> {
     if (selectedRow == null) {
       return Center(
         child: Text(
-          'Select a ${['skill', 'tool', 'workflow'][view]}',
+          'Select a capability',
           style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
         ),
       );
@@ -827,15 +884,58 @@ class _PortalShellState extends State<PortalShell> {
       );
     } else if (view == 2) {
       child = _workflowDetail(cs, row);
+    } else if (view == 3) {
+      child = ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          Text(
+            '${row['name']}',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 12),
+          Text(CapabilityLibrary.label('${row['kind']}')),
+          const SizedBox(height: 16),
+          SelectableText('${row['description'] ?? ''}'),
+          const SizedBox(height: 24),
+          Text('Parent: ${row['owner']}'),
+          Text('Operation: ${row['operation'] ?? 'Not published'}'),
+          Text(
+            'Exposure: ${row['exposure'] == null ? 'Declared selection candidate' : exposure(row)}',
+          ),
+          if (row['variant'] != null) Text('Variant: ${row['variant']}'),
+          const SizedBox(height: 16),
+          const Text(
+            'Availability and authorization are checked by the host at runtime. This snapshot does not execute the capability.',
+          ),
+        ],
+      );
     } else {
       child = _skill(cs, row);
     }
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1120),
-        child: child,
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (capabilityRow != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+            child: Text(
+              '${CapabilityLibrary.label('${capabilityRow!['kind']}')} '
+              '· ${capabilityRow!['variant'] ?? 'Published parent candidate'}'
+              '${capabilityRow!['directlySelectable'] == false ? '\n${exposure(capabilityRow!)}${capabilityRow!['operation'] == null ? '' : ' · ${capabilityRow!['operation']}'}' : ''}'
+              '${capabilityRow!['ownerSkill'] != null ? '\nExposure: ${capabilityRow!['exposure']}' : ''}',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          ),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: child,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -870,7 +970,9 @@ class _PortalShellState extends State<PortalShell> {
       const SizedBox(height: 24),
       Text('Agent: ${row['agent']}'),
       Text('Native operation: ${row['operation']}'),
-      Text('Exposure: ${row['exposure'] ?? 'declared'}'),
+      Text(
+        'Exposure: ${capabilityRow?['exposure'] ?? row['exposure'] ?? 'declared'}',
+      ),
       const SizedBox(height: 16),
       Text(
         'Declared topology only. No runtime traversal or execution is shown.',
@@ -884,7 +986,8 @@ class _PortalShellState extends State<PortalShell> {
   Widget _skill(ColorScheme cs, Map<String, dynamic> row) {
     final body = row['instructions'] as String?;
     final tokens = (body ?? '').length ~/ 4;
-    final key = '$selected-${row['owner']}-${row['name']}';
+    final key =
+        '$selected-${row['owner']}-${row['name']}-${row['servedVariant'] ?? ''}';
     return Column(
       children: [
         Container(

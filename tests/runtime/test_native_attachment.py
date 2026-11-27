@@ -29,6 +29,54 @@ def test_inspection_attachment_never_changes_execution(tmp_path):
         attach(agent, skills=[])
 
 
+def test_served_variants_are_declarations_that_doctor_audits():
+    from google.adk.skills import models
+    from adkl.doctor_scope import native_scope
+    from adkl.inspection import ServedVariant, declare_served_variants
+
+    def publish_answer(text: str) -> dict:
+        """Publish the composed answer."""
+        return {"published": True}
+
+    registered = plain_skill("help")
+    native = SkillToolset(skills=[registered])
+    binding = RuntimeBindings(skills=[registered], tools=[publish_answer],
+                              native_toolset=native, feature_config={"pipeline": []})
+    agent = LlmAgent(**binding.merge_into({"name": "host", "model": ScriptModel(),
+                                           "tools": [native]}))
+    unused = [f for f in describe_agent(agent)["adkl"][0]["audit"]["findings"]
+              if f["rule"] == "TOOL_NOT_IN_ANY_SKILL"]
+    assert [f["skill"] for f in unused] == ["publish_answer"]
+    assert "servedVariants" not in binding.inspect()
+    assert "servedVariants" not in native_scope(describe_agent(agent))["bindings"][0]
+    express = models.Skill(frontmatter=models.Frontmatter(
+        name="help", description="Handle help",
+        metadata={"adk_additional_tools": ["publish_answer"]}),
+        instructions="Compose the answer, then call `publish_answer` once.")
+    for bad, error in ((ServedVariant("other", "express", express), "unregistered"),
+                       (ServedVariant("help", "Express!", express), "slugs"),
+                       (ServedVariant("help", "express", plain_skill("renamed")), "name"),
+                       ("express", "ServedVariant")):
+        with pytest.raises((TypeError, ValueError), match=error):
+            declare_served_variants(binding, [bad])
+    with pytest.raises(ValueError, match="Duplicate"):
+        declare_served_variants(binding, [ServedVariant("help", "express", express)] * 2)
+    with pytest.raises(TypeError, match="ADKL binding"):
+        declare_served_variants(native, [])
+    variant = ServedVariant("help", "express", express, "Express body · 50% configured")
+    assert declare_served_variants(binding, [variant]) is binding
+    with pytest.raises(ValueError, match="already"):
+        declare_served_variants(binding, [variant])
+    # Inspection-only: execution wiring is unchanged.
+    assert agent.tools == [native]
+    report = describe_agent(agent)
+    served, = report["adkl"][0]["servedVariants"]
+    assert (served["variant"], served["tools"]) == ("express", ["publish_answer"])
+    assert not any(f["rule"] == "TOOL_NOT_IN_ANY_SKILL"
+                   for f in report["adkl"][0]["audit"]["findings"])
+    assert native_scope(report)["bindings"][0]["servedVariants"] == ["help/express"]
+
+
 def test_native_binding_preserves_toolset_callbacks_activation_and_model():
     native = SkillToolset(skills=[plain_skill("help")])
     observed = []

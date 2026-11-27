@@ -77,7 +77,7 @@ project source tree, such as `/tmp`, to avoid making the report its own input.
 | Skill references | Explicit redirects such as `(use other-skill)` checked against skill names in the scanned roots; plain prose mentions are not checked |
 | Artifacts | `uv.lock` path wheels: presence, lock hash, root `Dockerfile*` `ARG` wheel paths and the running Doctor's identity versus the locked ADKL wheel. No image build or registry check |
 | Host code | Opt-in `doctor-host.json`: AST patterns in listed host Python paths, never imported |
-| Native | Opt-in ADKL binding declaration audit, source-mapping reconciliation and construction logs, after any declared `agent.startup` serving modules; no dynamic instruction evaluation or state-dependent toolset enumeration |
+| Native | Opt-in ADKL binding declaration audit, including declared served variants, source-mapping reconciliation and construction logs, after any declared `agent.startup` serving modules; no dynamic instruction evaluation or state-dependent toolset enumeration |
 | Retained verification | Reads configured host evidence, validates complete observations and current input/profile identity; never runs the evaluator |
 | Behavior | Not executed by Doctor; host evaluations own outcomes, authorization and delivery |
 
@@ -95,6 +95,15 @@ tool declared by only some copies. A differently named copy joins a family with
 Differences may be intentional. Findings are fingerprinted by content: with
 `--baseline`, a fix applied to one copy appears as a new finding until every
 served copy matches, rather than remaining hidden in an existing finding.
+
+Bodies a host serves in place of a registered skill at runtime are not files under
+those roots. Declare them with `adkl.inspection.declare_served_variants`; the
+native check then audits each served configuration (the registered skills with
+one body replaced). Findings only that body causes carry a `Served variant <id> of
+<skill>:` prefix, `TOOL_NOT_IN_ANY_SKILL` reports a tool only when no configuration
+references it, and a body omitting a registered tool reports
+`SKILL_VARIANT_TOOLS_DIFFER` (INFO). Adding tools, such as a publisher, is not a
+finding. Doctor does not observe which body a session receives.
 
 With `--inspect`, records logged at WARNING or above while the factory is
 imported and constructed become `FACTORY_CONSTRUCTION_ERROR` (WARN) or

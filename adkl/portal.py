@@ -44,14 +44,22 @@ def _source(root, value):
 
 
 def _inventory(root, doc, snapshot, include_instructions):
-    skills, tools, agents, workflows = [], [], [], []
-    def skill(value, owner):
-        skills.append({"name": str(value["name"]), "owner": owner,
-                       "description": str(value.get("description", "")),
-                       "tools": value.get("tools", []),
-                       "doc": skill_doc.SkillDoc.parse(value.get("instructions", "")).to_json()
-                              if include_instructions else None,
-                       "instructions": value.get("instructions", "") if include_instructions else None})
+    skills, tools, agents, workflows, capabilities = [], [], [], [], []
+    def content(value):
+        return {"tools": value.get("tools", []),
+                "doc": skill_doc.SkillDoc.parse(value.get("instructions", "")).to_json()
+                       if include_instructions else None,
+                "instructions": value.get("instructions", "") if include_instructions else None}
+
+    def skill(value, owner, variants=()):
+        entry = {"name": str(value["name"]), "owner": owner,
+                 "description": str(value.get("description", "")), **content(value)}
+        # Served bodies stay nested under the one registered skill entry.
+        if variants:
+            entry["servedVariants"] = [{"variant": variant["variant"],
+                                        "label": variant.get("label", ""), **content(variant)}
+                                       for variant in variants]
+        skills.append(entry)
 
     def visit(agent, parent=""):
         owner = parent + "/" + agent["name"]
@@ -61,15 +69,58 @@ def _inventory(root, doc, snapshot, include_instructions):
             binding_owner = f"{owner} [binding {index}]"
             graphs = {graph["name"]: graph for graph in binding.get("workflowGraphs", [])}
             for capability in binding.get("capabilities", []):
+                # Child declarations remain inspectable dependencies, not peers
+                # on the exported root parent's selection surface.
+                if not parent:
+                    background = {row["name"] for row in binding.get("backgroundCapabilities", [])}
+                    kind = "background" if capability["name"] in background else capability["kind"]
+                    capabilities.append({**capability, "kind": kind, "owner": binding_owner,
+                        "id": f"{binding_owner}:{kind}:{capability['name']}",
+                        "exposure": "declared_parent_candidate"})
                 if capability.get("kind") == "workflow":
                     workflows.append({"name": capability["name"],
                         "description": capability["description"], "agent": agent["name"],
                         "owner": binding_owner, "operation": capability.get("operation"),
                         "graph": graphs.get(capability["name"])})
+            served = binding.get("servedVariants", [])
             for value in binding.get("skills", []):
-                skill(value, binding_owner)
+                skill(value, binding_owner,
+                      [variant for variant in served if variant["skill"] == value["name"]])
+                # Native skill catalogs can be host-owned rather than part of
+                # CapabilityBindings. Do not promote excluded/internal skills.
+                metadata = value.get("metadata") or {}
+                if (not parent and not metadata.get("adk_exclude_from_matching")
+                        and not metadata.get("adkl_presentation")
+                        and not any(row["owner"] == binding_owner
+                                    and row["name"] == value["name"]
+                                    for row in capabilities)):
+                    capabilities.append({"name": value["name"], "kind": "skill",
+                        "description": value.get("description", ""),
+                        "owner": binding_owner, "operation": "load_skill",
+                        "id": f"{binding_owner}:skill:{value['name']}",
+                        "exposure": "declared_native_skill"})
             for value in binding.get("tools", []):
                 tools.append({key: value.get(key) for key in ("name", "description", "declaration", "scope")} | {"owner": binding_owner})
+                if (not parent and value.get("scope") == "core"
+                        and not any(row["name"] == value["name"] and row["owner"] == binding_owner
+                                    for row in capabilities)):
+                    capabilities.append({"name": value["name"], "kind": "tool",
+                        "description": value.get("description", ""), "owner": binding_owner,
+                        "id": f"{binding_owner}:tool:{value['name']}",
+                        "operation": value["name"], "exposure": "declared_core_tool"})
+            # A served body replaces its registered skill's body after selection;
+            # it is never a separate parent candidate.
+            for variant in served if not parent else []:
+                registered = next((row for row in capabilities
+                                   if row["owner"] == binding_owner and row["kind"] == "skill"
+                                   and row["name"] == variant["skill"]
+                                   and "servedVariant" not in row), None)
+                if registered is not None:
+                    capabilities.append({**registered,
+                        "id": f"{registered['id']}:{variant['variant']}",
+                        "variant": variant.get("label") or f"Served variant {variant['variant']}",
+                        "servedVariant": variant["variant"], "exposure": "served_variant",
+                        "directlySelectable": False})
         for child in agent.get("children", []):
             visit(child, owner)
 
@@ -97,7 +148,8 @@ def _inventory(root, doc, snapshot, include_instructions):
         # from Python or mistake mapped skill declarations for resolved inventory.
         scope = "saved_skill_files_only"
     return {"scope": scope, "agents": agents, "skills": skills, "tools": tools,
-            "workflows": workflows,
+            "workflows": workflows, "capabilities": capabilities,
+            "capabilityScope": "published_parent_candidates_not_session_eligibility",
             "instructionsIncluded": include_instructions,
             "limitations": ["Not a live process snapshot. Dynamic tools and instructions are not evaluated.",
                             "File-only exports do not resolve executable tool inventory."]}

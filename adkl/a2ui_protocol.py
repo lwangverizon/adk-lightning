@@ -7,7 +7,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-VERSIONS = frozenset({"v0.9", "v1.0"})
+# Wire version -> protocol family. A2UI v0.9.1 messages may say "v0.9" or "v0.9.1";
+# v1.0 messages say "1.0". "v1.0" is this SDK's earlier spelling and is still read.
+# Reduced surfaces report the family, which selects the reducer's rules.
+FAMILIES = {"v0.9": "v0.9", "v0.9.1": "v0.9", "1.0": "v1.0", "v1.0": "v1.0"}
+VERSIONS = frozenset(FAMILIES)
 BASIC_COMPONENTS = frozenset({
     "Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column",
     "List", "Card", "Tabs", "Modal", "Divider", "Button", "TextField",
@@ -82,8 +86,8 @@ def reduce_operations(operations: list, *, legacy_roots: bool = False) -> list[d
     for message in operations:
         if (not isinstance(message, dict) or not isinstance(message.get("version"), str)
                 or message["version"] not in VERSIONS):
-            raise ValueError("unsupported A2UI version; expected v0.9 or v1.0")
-        version = message["version"]
+            raise ValueError("unsupported A2UI version; expected v0.9, v0.9.1 or 1.0")
+        version = FAMILIES[message["version"]]
         kinds = set(message) - {"version"}
         if len(kinds) != 1:
             raise ValueError("A2UI message must contain exactly one operation")

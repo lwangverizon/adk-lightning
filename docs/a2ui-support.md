@@ -67,7 +67,7 @@ does not expose separate polite/assertive announcement priorities here.
 from adkl.a2ui_protocol import reduce_operations
 
 surfaces = reduce_operations([
-    {"version": "v1.0", "createSurface": {
+    {"version": "1.0", "createSurface": {
         "surfaceId": "example",
         "dataModel": {"name": "Ada"},
         "components": [{"id": "root", "component": "Text",
@@ -76,6 +76,11 @@ surfaces = reduce_operations([
 ])
 # Each surface is directly consumable by A2uiView(a2ui: surface).
 ```
+
+Messages carry the A2UI wire version: `"v0.9"`, `"v0.9.1"` (the v0.9.1 schema
+also accepts `"v0.9"`) or `"1.0"`. The SDK's earlier `"v1.0"` spelling is still
+read. Reduced surfaces report the protocol family, `v0.9` or `v1.0`, which selects
+the rules below; mixing families within one surface fails.
 
 The reducer handles create/update/delete surface operations, component
 replacement by ID, root data replacement and JSON Pointer updates (including

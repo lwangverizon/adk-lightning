@@ -45,6 +45,16 @@ from native serialization. Use a fresh factory result to refresh declarations.
 Neither interface requires subclassing ADKL internals. Inspection reports
 `executionOwnership` separately from configured feature names.
 
+When the host serves a registered skill with an **alternative body** after
+selection (presentation, rollout arm or channel), declare each body on the binding
+with `adkl.inspection.declare_served_variants(binding, [ServedVariant(skill,
+variant, body, label)])`. `body` is a same-named ADK `Skill`; the registered name
+and description remain the selection surface. This is inspection metadata only:
+ADKL never selects or serves the body and does not verify the host's selection or
+traffic. Unknown skills, renamed bodies, duplicate IDs and repeated declarations
+fail. Doctor audits each served configuration and the
+[static portal](static-portal.md) publishes the bodies as non-selectable variants.
+
 ## Construct from native objects
 
 ```python
