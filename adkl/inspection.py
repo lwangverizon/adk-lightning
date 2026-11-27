@@ -198,9 +198,11 @@ def audit_snapshot(snapshot, instruction):
 
     Declared served variants are audited as served configurations: the registered
     skills with one body replaced. Findings only a variant causes are attributed
-    to it; a tool counts as unreferenced only when no configuration uses it.
+    to it and carry its ``variant`` ID, so Doctor gives them their own identity
+    instead of merging them with the registered body's finding. A tool counts as
+    unreferenced only when no configuration uses it.
     """
-    raw = _lint(snapshot["skills"], snapshot["tools"], instruction)
+    raw = [(*finding, None) for finding in _lint(snapshot["skills"], snapshot["tools"], instruction)]
     if snapshot.get("servedVariants"):
         raw = _served_configurations(snapshot, instruction, raw)
     adoption_findings = [{"severity": "WARN", "rule": "WIDGET_ADOPTION_LOSS", "skill": widget["key"],
@@ -211,16 +213,17 @@ def audit_snapshot(snapshot, instruction):
             "dynamicInstructionEvaluated": False,
             "limitations": [] if isinstance(instruction, str) else ["Dynamic instruction was not evaluated"],
             "passed": not any(severity == "ERROR" for severity, *_ in raw),
-            "findings": [{"severity": severity, "rule": rule, "skill": skill, "message": message}
-                         for severity, rule, skill, message in raw] + adoption_findings}
+            "findings": [{"severity": severity, "rule": rule, "skill": skill, "message": message,
+                          **({"variant": variant} if variant else {})}
+                         for severity, rule, skill, message, variant in raw] + adoption_findings}
 
 
 def _served_configurations(snapshot, instruction, base):
     """Add what each served variant changes to the registered configuration's findings."""
     registered = {skill["name"]: skill for skill in snapshot["skills"]}
-    unused = {subject for _severity, rule, subject, _message in base
+    unused = {subject for _severity, rule, subject, *_ in base
               if rule == "TOOL_NOT_IN_ANY_SKILL"}
-    seen, added = set(base), []
+    seen, added = {finding[:4] for finding in base}, []
     for variant in snapshot["servedVariants"]:
         name = variant["skill"]
         original = registered.get(name)
@@ -242,7 +245,7 @@ def _served_configurations(snapshot, instruction, base):
             finding = (severity, rule, subject, prefix + message)
             if finding not in seen:
                 seen.add(finding)
-                added.append(finding)
+                added.append((*finding, variant["variant"]))
         omitted = [tool for tool in original["tools"] if tool not in variant["tools"]]
         if omitted:
             more = len(omitted) - _TOOL_LIMIT
@@ -250,7 +253,7 @@ def _served_configurations(snapshot, instruction, base):
                 f"omits registered tools {', '.join(omitted[:_TOOL_LIMIT])}"
                 + (f" and {more} more" if more > 0 else "")
                 + ". A fix to those tools' flow may not reach this served copy; confirm "
-                "the difference is intentional.")))
+                "the difference is intentional."), variant["variant"]))
     return [finding for finding in base
             if finding[1] != "TOOL_NOT_IN_ANY_SKILL" or finding[2] in unused] + added
 

@@ -33,7 +33,9 @@ commit and artifact hash until maintainers announce an immutable release.
   skill-description limits and advisory reference-before-action findings.
 - Served skill variants: `adkl.inspection.declare_served_variants` records bodies
   a host serves in place of registered skills. Doctor audits each served
-  configuration and the static portal shows them as non-selectable variants. See
+  configuration, reporting a served copy's findings with their own `variant`
+  identity next to the registered body's, and the static portal shows them as
+  non-selectable variants. See
   [runtime bindings](../runtime-bindings.md) and [Doctor](../doctor.md).
 - [A2UI](../a2ui-support.md) reducer reads the specification's `"1.0"` and
   `"v0.9.1"` wire versions; the earlier `"v1.0"` spelling remains readable.

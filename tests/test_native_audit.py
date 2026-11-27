@@ -47,6 +47,10 @@ class TestNativeAudit(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertIn("omits registered tools track_order",
                       findings[("SKILL_VARIANT_TOOLS_DIFFER", "plans")])
+        # Every served-copy finding is attributed; registered findings stay unchanged.
+        for finding in report["findings"]:
+            served = finding["message"].startswith("Served variant express of plans: ")
+            self.assertEqual(finding.get("variant"), "express" if served else None, finding)
 
     def test_an_identical_served_variant_adds_no_findings(self):
         skill = {"name": "plans", "description": "Explain plans",

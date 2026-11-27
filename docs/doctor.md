@@ -100,7 +100,10 @@ Bodies a host serves in place of a registered skill at runtime are not files und
 those roots. Declare them with `adkl.inspection.declare_served_variants`; the
 native check then audits each served configuration (the registered skills with
 one body replaced). Findings only that body causes carry a `Served variant <id> of
-<skill>:` prefix, `TOOL_NOT_IN_ANY_SKILL` reports a tool only when no configuration
+<skill>:` prefix and a `variant` field. They have their own finding identity, so a
+subject rule such as `SKILL_BODY_LARGE` reports the registered body and its served
+copy separately; registered findings keep their identity. `TOOL_NOT_IN_ANY_SKILL`
+reports a tool only when no configuration
 references it, and a body omitting a registered tool reports
 `SKILL_VARIANT_TOOLS_DIFFER` (INFO). Adding tools, such as a publisher, is not a
 finding. Doctor does not observe which body a session receives.

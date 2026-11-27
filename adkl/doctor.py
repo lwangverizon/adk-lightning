@@ -57,15 +57,21 @@ def _finding(raw, check, evidence, root, doc):
     if rule in {"FRONTMATTER_INVALID", "AUDIT_INPUT"}:
         message = "The check could not parse or read its input; inspect the source locally."
     # Line numbers shift with unrelated edits; keep them out of finding identity.
-    fingerprint = json.dumps([rule, raw.get("contract") or skill, location,
-                              None if rule in SUBJECT_RULES else message], sort_keys=True)
+    identity = [rule, raw.get("contract") or skill, location,
+                None if rule in SUBJECT_RULES else message]
+    # A served variant is its own subject. Without this, a subject rule's finding
+    # for the served copy would replace the registered body's; registered findings
+    # keep their existing identity.
+    variant = raw.get("variant") or None
+    fingerprint = json.dumps(identity + ([variant] if variant else []), sort_keys=True)
     if location and isinstance(line, int) and not isinstance(line, bool) and line > 0:
         location = {**location, "line": line}
     return {"title": metadata["title"], "subject": metadata["subject"],
             "impact": metadata["impact"], "remediation": metadata["remediation"],
             "id": hashlib.sha256(fingerprint.encode()).hexdigest()[:24],
             "rule": rule, "severity": raw.get("severity", "WARN"), "category": metadata["category"],
-            "check": check, "evidence": evidence, "skill": skill, "location": location,
+            "check": check, "evidence": evidence, "skill": skill,
+            **({"variant": variant} if variant else {}), "location": location,
             "message": message,
             "verification": "Rerun the same doctor command and the host's affected behavior tests."}
 

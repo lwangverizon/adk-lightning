@@ -212,6 +212,32 @@ class TestDoctor(unittest.TestCase):
         self.assertEqual(wire['context']['source'], 'saved_base')
         self.assertEqual(wire['context']['overlays'], 'not_checked')
 
+    def test_a_served_variant_finding_does_not_replace_the_registered_one(self):
+        # Subject rules keep the measured message out of identity; the variant must not.
+        registered = {'rule': 'SKILL_BODY_LARGE', 'severity': 'INFO', 'skill': 'teach',
+                      'message': '~900 tokens of instruction'}
+        served = {**registered, 'variant': 'express',
+                  'message': 'Served variant express of teach: ~1800 tokens of instruction'}
+
+        def report(findings):
+            worker = Mock()
+            worker.request.return_value = {'agent': {'adkl': [{
+                'skills': [{'name': 'teach', 'tools': [], 'description': 'Teach supplied facts',
+                            'instructions': 'Explain.'}],
+                'tools': [], 'audit': {'findings': findings}}]}}
+            with patch.object(execution, 'Worker', return_value=worker):
+                found = doctor.diagnose(self.root, inspect=True)['findings']
+            return {f['id']: f for f in found if f['rule'] == 'SKILL_BODY_LARGE'}
+
+        before, after = report([registered]), report([registered, served])
+        self.assertTrue(before)
+        for key, finding in before.items():  # registered findings survive unchanged
+            self.assertEqual(after.get(key), finding)
+        added = [after[key] for key in after.keys() - before.keys()]
+        self.assertEqual([(f['variant'], f['message']) for f in added],
+                         [('express', served['message'])])
+        self.assertTrue(all('variant' not in f for f in before.values()))
+
     def test_tool_subject_does_not_invent_skill_source_location(self):
         from adkl.diagnostics import describe, enrich_payload
         raw = {'rule': 'TOOL_NOT_IN_ANY_SKILL', 'severity': 'INFO', 'skill': 'teach', 'message': 'No link'}
